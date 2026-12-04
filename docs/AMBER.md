@@ -1260,7 +1260,9 @@ it, including locals, constant pool and instruction stream, without executing it
 SIMD vector kernels (`src/simd.{h,c}`, AVX2/NEON/scalar, self-test `` `simd 0``), a
 thread pool plus the parallel kernels behind sort, find, distinct, group sums and fusion
 (`src/parallel.{h,c}`, self-test `` `para 0``), and a native CSV parser that reads a file straight into a typed table
-(`src/csv.{h,c}`, `` `csvr "path.csv"``, self-test `` `csv0 0``).
+(`src/csv.{h,c}`, `` `csvr "path.csv"``, self-test `` `csv0 0``). On top of it, `.csv.read` and `.csv.infer` (hdb.k)
+type every column from its text, as KDB-X's csv module: `.csv.read`:f.csv`, `.csv.read[f;"|"]`,
+`.csv.read[f;([frugal:1b;nulls:("N/A";"-")])]`; `.csv.defaults` lists the options.
 
 ---
 

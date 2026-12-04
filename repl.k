@@ -591,6 +591,7 @@ select .. where date=d¦reads only that day, and only the columns named
 ~ a write that dies (kill -9, a power cut, a full disk) leaves each table whole, old or new
 # FILES
 `csvr "f.csv"¦CSV straight into a typed table
+.csv.read `:f.csv¦CSV, every column typed from its text (.csv.infer: what it found)
 read0 `:f  read1 `:f¦lines, bytes
 `:f 0: lines¦write lines
 hdel `:f¦delete a file

@@ -955,7 +955,8 @@ I ast_selftest(void) {
         {"(*;+;%)",            "Fork",          "tacit 3-train"},
         {"1+",                 "Projection",    "curried"},
         {"`a`b`c",             "Symbol Vector[3]", "`a"},
-        {".ns.sub",            "ns.sub",        "Value/Eval"},
+        {".ns.sub",            "ns.sub",        "Variable"},     /* 2.9.2: a name, as q (.Q.x already was) */
+        {". ns.sub",           "ns.sub",        "Value/Eval"},
         {"f:{x+y+z};f[1;;3]",  "Blank",         "curried"},
         /* ---- 1.9.5 additions --------------------------------------------
          * The qSQL cases are written in the ALREADY-REWRITTEN `sel"..."` form

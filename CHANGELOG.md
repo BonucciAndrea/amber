@@ -44,6 +44,21 @@ REPL:
 - **`\d` is usable**: inside a namespace a name it doesn't have is read from the root, the way q's `.q` words are
   seen everywhere, so `sum`, qSQL and your own root globals just work there. Assignments still stay in the namespace.
 
+CSV:
+
+- **`.csv.read` and `.csv.infer`**, as in KDB-X's csv module: no type string, every column gets typed from its text.
+  Bools (true/yes/t/0/1), longs, floats, dates (`-` `.` `/`, or m/d/y and d/m/y with `dateOrder`), ISO
+  timestamps (`T`, a blank or `D`, a `Z` on the end), minutes, seconds, times, timespans, chars, then symbol or
+  string by how many distinct values there are. Options go in a dict: `.csv.read[f;([frugal:1b])]`, plus
+  `delimiter` (or from `.tsv`/`.psv`), `header`, `types`, `columns`, `nrows`, `sample`, `symMaxGranularity`,
+  `discardEmpty`, `nulls`, `dateOrder`; an unknown key is an error. Unlike a sampled guess it looks at every row, so
+  a value the sample missed never turns into a null. Runs on csvr's parallel parser, csvr itself is unchanged
+  (same answers, same speed). Checked against a separate Python model on ~23,700 random files, every option,
+  delimiter and quoting style, some under ASan, some big enough to split over threads: no differences.
+- **What came with it**: `"D"$` takes `2026-01-02`, `2026/01/02` and `20260102`, `"P"$` takes ISO with a `T` or a
+  blank and a `Z`, and both go item by item over a list of strings. `'[f;enlist]` takes 1 to 8 arguments, as q.
+  `.ns.name` works for any namespace, not just `.Q .j .z .h`. `([a:1;b:2])` is a dict.
+
 ## 2.9.1
 
 Fixes from running real q code, and appends that don't copy anymore.

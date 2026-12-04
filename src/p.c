@@ -3,7 +3,8 @@
 Z S s0,s,ppe;Z U k;Z A pb(A,C);Z A pe(A,C*);Z A ps();                                                   //Parser state (s:current pointer, s0:start of source, k:implicit arg counter, ppe: just past the last [params] read, cleared for each parse)
 U si(S s,C v)_(strchrnul(s,v)-(C*)s)                                                                //find char (string index)
 B id0(UC c)_(CAz(c)|(c|1)==0xd1)                                                                    //is identifier start char?
-Z B id1(C c)_(id0(c)|C09(c))                                                                        //is identifier char?
+Z B id1(C c)_(id0(c)|C09(c))
+Z B dns(S p)_(P(!id0(*p),0)W(id1(*p),p++)*p=='.'&&id0(p[1]))   //2.9.2: a name, a dot and a name: .csv.read is csv.read as .Q.x is Q.x (any namespace, as q)                                                                        //is identifier char?
 Z B num(S s)_(C09(s[*s=='-']))                                                                      //is number start?
 Z S pw(S s)_(W((*s==32)|(*s==9)|(*s==13),s++)s)                                                     //skip whitespace: space, tab, CR (so CRLF/tabbed .k files parse; \n stays the statement separator)
 Z A1(p1,x&&xn==1?fir(x):x)                                                                          //singleton list to atom
@@ -85,6 +86,7 @@ Z A amcg(C end,U*np)_(I nm[256];A ex[256];U n=0;s=pws(s);                       
   C v=0;A e=N(pe(0,&v),F(n,mr(ex[i])));ex[n++]=e;s=pws(s);I(*s==';',s++)s=pws(s))                //an error frees the columns parsed so far
  s++;*np=n;aA3(EXC,qte(aV(tS,n,nm)),n?amkl(ex,n):emp(tA)))                                       //no columns: () as the values, not an empty make-list (whose prototype was ::)
 Z A0(amtbl,s++;U nk,nv;A kd=N(amcg(']',&nk)),vd=N(amcg(')',&nv),mr(kd));                             //table literal ([keys]cols) ; s at '['
+ P(nk&&!nv,mr(vd);kd)                                                                              //([a:1;b:2]): keys and no columns is a dict, as KDB-X's
  A vt=aA2(FLP,vd);P(!nk,mr(kd);vt)aA3(EXC,aA2(FLP,kd),vt))                                           //unkeyed:+names!cols  keyed:keytable!valtable
 // amber: civil date -> days since 2000.01.01 (Howard Hinnant, epoch-shifted; matches temporal.k ymd2d); "D"$ and "P"$ use it too (below)
 Z L ymd2days(L y,L m,L d){L wy=y-(m<=2);L era=(wy>=0?wy:wy-399)/400;L yoe=wy-era*400;L mp=m+(m>2?-3:9);L doy=(153*mp+2)/5+d-1;return era*146097+365*yoe+yoe/4-yoe/100+doy-730425;}
@@ -204,7 +206,7 @@ Z A pt(C*v)_(C c=*s;                                                            
  // Amber 2.8.0: q's .Q.x .j.x .z.x .h.x are Amber's Q.x j.x z.x h.x: the dot in front is dropped (it read as . of Q.x,
  // so .Q.n was the int 123456789 and .j.j x a function)
  I(c=='.'&&s[1]=='z'&&s[2]=='.'&&s[3]=='s'&&!id1(s[4])&&(s==s0||!id1(s[-1])),S o=s;s+=4;I a[1]={'o'};return AO(o-s0,aV(tS,1,a)))   //.z.s: the lambda itself (o), as q
- B zq_=0;I(c=='.'&&s[1]&&strchr("Qjzh",s[1])&&s[2]=='.'&&id0(s[3])&&(s==s0||!id1(s[-1])),zq_=s[1]=='z'&&strchr("pPnNdDtTzZ",s[3])&&!id1(s[4])&&s[4]!=':'&&s[4]!='[';c=*++s)
+ B zq_=0;I(c=='.'&&dns(s+1)&&(s==s0||!id1(s[-1])),zq_=s[1]=='z'&&s[2]=='.'&&strchr("pPnNdDtTzZ",s[3])&&!id1(s[4])&&s[4]!=':'&&s[4]!='[';c=*++s)
  P(id0(c),S p=s;A x=N(pP());I(zq_,return AO(p-s0,aA2(x,au)))   //2.9.0: .z.D .z.p .z.n and the rest are q's values: sys.k's z.D[] (z.D alone is the function)
  I(s-p==1&&c-'y'<2u,k=MAX(k,c-'w'))
   I((infixkw(p,s-p)||am_infix_dyad(p,s-p))&&*s!=':'&&!isparm(p,s-p)&&!am_name_nonfn(p,s-p),*v=1)AO(p-s0,x))
@@ -268,19 +270,20 @@ A pk(S*p,C c)_(P(!ray_rc_sync,pk_(p,c))plk(1);A x=pk_(p,c);plk(0);x)            
 Z B tdg(S*p,W*v)_(S s=*p;W u=0;W(C09(*s),u=tdd(u,*s);s++)*v=u;B n=s>*p;*p=s;n)   //digits: 1 if any; their value, held at 1e15 or more past it (tdd)
 Z B ttx(S*p,W*h,W*m,W*c,W*f)_(S s=*p;*m=*c=*f=0;P(!tdg(&s,h),1)I(*s==':',s++;P(!tdg(&s,m),1)I(*s==':',s++;P(!tdg(&s,c),1)))   //H[:M[:S]][.f]: f in ns; 1 if bad
  I(*s=='.',s++;W k=0;W(C09(*s),I(k<9,*f=10**f+(W)(*s-'0'))k++;s++)W(k<9,*f*=10;k++))*p=s;*m>59||*c>59)
-Z B tdx(S*p,L*d)_(S s=*p;B n=*s=='-';s+=n;W y,m,e;P(!tdg(&s,&y)||*s-'.',1)s++;P(!tdg(&s,&m)||*s-'.',1)s++;P(!tdg(&s,&e),1)L Y=n?-(L)y:(L)y;   //[-]Y.M.D: days; 1 if bad
+Z B tdx(S*p,L*d)_(S s=*p;B n=*s=='-';s+=n;W y,m,e;S o=s;P(!tdg(&s,&y),1)C c=*s;   //[-]Y.M.D, Y-M-D, Y/M/D or YYYYMMDD (as q): days; 1 if bad
+ I(!n&&s-o==8&&c-'.'&&c-'-'&&c-'/',e=y%100;m=y/100%100;y/=10000)E(P(c-'.'&&c-'-'&&c-'/',1)s++;P(!tdg(&s,&m)||*s-c,1)s++;P(!tdg(&s,&e),1))L Y=n?-(L)y:(L)y;
  P(m<1||m>12||e<1||e>(m==2?28+(Y%4==0&&(Y%100!=0||Y%400==0)):30+((m+(m>7))&1)),1)*p=s;*d=ymd2days(Y,(L)m,(L)e);0)
 // Amber 2.9.0: text that does not read is the type's null, as q ("D"$"x" is 0Nd; it was 'parse); past the range still 'limit.
 // "N"$ "U"$ "V"$ "M"$: a timespan ([-][dD]H:M[:S[.f]], a time alone too), a minute, a second (from a time's fields, the
 // rest dropped, as q), a month (Y.M, a day after it dropped)
-NI A ptT(A x)_(P(_t(x)-tC,et(x))x=str0(x);S s=pw(xV);B n=*s=='-';s+=n;W h,m,c,f;P(ttx(&s,&h,&m,&c,&f)||*pw(s),x(atm(NIT)))W v=h>596?WL:3600000*h+60000*m+1000*c+f/1000000;P(v>2147483647u+n,x(ez0()))x(atm(n?-(L)v:(L)v)))
-NI A ptD(A x)_(P(_t(x)-tC,et(x))x=str0(x);S s=pw(xV);L d;P(tdx(&s,&d)||*pw(s),x(adt(NIT)))P(d-(I)d,x(ez0()))x(adt(d)))
-NI A ptP(A x)_(P(_t(x)-tC,et(x))x=str0(x);S s=pw(xV);L d;W h=0,m=0,c=0,f=0;P(tdx(&s,&d),x(antp(NL)))I(*s=='D',s++;I(*pw(s),P(ttx(&s,&h,&m,&c,&f),x(antp(NL)))))P(*pw(s),x(antp(NL)))   //a date alone, or "D" and nothing, is midnight
+NI A ptT(A x)_(I(_t(x)==tc,x=enl(x))P(_t(x)-tC,et(x))x=str0(x);S s=pw(xV);B n=*s=='-';s+=n;W h,m,c,f;P(ttx(&s,&h,&m,&c,&f)||*pw(s),x(atm(NIT)))W v=h>596?WL:3600000*h+60000*m+1000*c+f/1000000;P(v>2147483647u+n,x(ez0()))x(atm(n?-(L)v:(L)v)))
+NI A ptD(A x)_(I(_t(x)==tc,x=enl(x))P(_t(x)-tC,et(x))x=str0(x);S s=pw(xV);L d;P(tdx(&s,&d)||*pw(s),x(adt(NIT)))P(d-(I)d,x(ez0()))x(adt(d)))
+NI A ptP(A x)_(I(_t(x)==tc,x=enl(x))P(_t(x)-tC,et(x))x=str0(x);S s=pw(xV);L d;W h=0,m=0,c=0,f=0;P(tdx(&s,&d),x(antp(NL)))I(*s=='D'||*s=='T'||*s==' ',s++;I(*pw(s),P(ttx(&s,&h,&m,&c,&f),x(antp(NL)))))I(*s=='Z',s++)P(*pw(s),x(antp(NL)))   //a date alone, or "D" and nothing, is midnight; T or a blank for D and a Z after, as ISO 8601
  __int128 t=(__int128)d*86400000000000ll+(__int128)h*3600000000000ll+60000000000ll*(L)m+1000000000ll*(L)c+(L)f;P(t-(L)t,x(ez0()))x(antp((L)t)))
-NI A ptN(A x)_(P(_t(x)-tC,et(x))x=str0(x);S s=pw(xV);B n=*s=='-';s+=n;W d=0,h,m,c,f;S o=s;I(tdg(&s,&d)&&*s=='D',s++)E(s=o;d=0)
+NI A ptN(A x)_(I(_t(x)==tc,x=enl(x))P(_t(x)-tC,et(x))x=str0(x);S s=pw(xV);B n=*s=='-';s+=n;W d=0,h,m,c,f;S o=s;I(tdg(&s,&d)&&*s=='D',s++)E(s=o;d=0)
  P(ttx(&s,&h,&m,&c,&f)||*pw(s),x(ansp(NL)))__int128 t=(__int128)d*86400000000000ll+(__int128)h*3600000000000ll+60000000000ll*(L)m+1000000000ll*(L)c+(L)f;P(t>0x7fffffffffffffffll,x(ez0()))x(ansp(n?-(L)t:(L)t)))
-Z A ptuv(A x,B v)_(UC k=v?tsc:tmn;P(_t(x)-tC,et(x))x=str0(x);S s=pw(xV);B n=*s=='-';s+=n;W h,m,c,f;P(ttx(&s,&h,&m,&c,&f)||*pw(s),x(atq(k,NIT)))
+Z A ptuv(A x,B v)_(UC k=v?tsc:tmn;I(_t(x)==tc,x=enl(x))P(_t(x)-tC,et(x))x=str0(x);S s=pw(xV);B n=*s=='-';s+=n;W h,m,c,f;P(ttx(&s,&h,&m,&c,&f)||*pw(s),x(atq(k,NIT)))
  W u=h>=(W)1e15?WL:v?3600*h+60*m+c:60*h+m;P(u>2147483647u,x(ez0()))x(atq(k,n?-(I)u:(I)u)))
 NI A ptU(A x)_(ptuv(x,0))NI A ptV(A x)_(ptuv(x,1))
-NI A ptM(A x)_(P(_t(x)-tC,et(x))x=str0(x);S s=pw(xV);B n=*s=='-';s+=n;W y,m,e;P(!tdg(&s,&y)||*s-'.',x(atq(tmo,NIT)))s++;P(!tdg(&s,&m)||m<1||m>12,x(atq(tmo,NIT)))I(*s=='.',s++;tdg(&s,&e))
+NI A ptM(A x)_(I(_t(x)==tc,x=enl(x))P(_t(x)-tC,et(x))x=str0(x);S s=pw(xV);B n=*s=='-';s+=n;W y,m,e;P(!tdg(&s,&y)||*s-'.',x(atq(tmo,NIT)))s++;P(!tdg(&s,&m)||m<1||m>12,x(atq(tmo,NIT)))I(*s=='.',s++;tdg(&s,&e))
  P(*pw(s),x(atq(tmo,NIT)))__int128 v=((__int128)(n?-(L)y:(L)y)-2000)*12+(L)m-1;P(y>=(W)1e15||v-(I)v||(I)v==NIT,x(ez0()))x(atq(tmo,(I)v)))

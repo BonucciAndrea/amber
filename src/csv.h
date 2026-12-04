@@ -63,6 +63,31 @@
  * (au) and prints a message to stderr if the file cannot be opened. */
 A csv_read(S path);
 
+/* .csv.read (2.9.2): a read that types the columns from their text, as KDB-X's
+ * csv module. Every row is looked at, so a value the inference did not expect
+ * never turns into a null. */
+typedef struct {
+    char dl;               /* the delimiter */
+    int header;            /* the first line names the columns */
+    int frugal;            /* longs to short or int where every value fits */
+    int discard;           /* leave out columns with nothing in them */
+    long long sample;      /* rows counted for symbol or string; <= 0: all of them */
+    int gran;              /* symMaxGranularity: distinct values under this % of them is a symbol */
+    int dord;              /* 0 dates are y m d; 1 m/d/y; 2 d/m/y */
+    U nnull;               /* placeholders read as null */
+    const char *const *nullv;
+    const U *nulll;
+    U nty;                 /* forced types: column names and q type chars (' ' leaves it out) */
+    const I *tyn;
+    const char *tyc;
+    U nkeep;               /* only these columns, 0 for all */
+    const I *keep;
+} CsvOpt;
+
+/* The table, and *info = (type chars;empty flags;distinct counts;widest field) a column each. */
+A csv_read_opt(S path, const CsvOpt *o, A *info);
+A csvtT(A x);
+
 /* `csvx "path.csv": reads the file with both csv_read() and the reference
  * reader kept in csv.c (2.2.0's, with the two rules above that #94 Q15
  * changed) and returns 1 iff the two agree bit for bit

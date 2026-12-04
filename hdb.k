@@ -135,3 +135,16 @@ mkd:{`x(("/bin/mkdir";"-p";x);"");x}                         / mkdir -p
 partsave:{[dir;t;bc]dir:hdb.sl hdb.p dir;g:?(+t)bc;{[dir;t;bc;v]splay[dir,"/",$v;qwhere[t;((+t)bc)=v]]}[dir;t;bc]'g;dset[dir,"/par.txt";g];dir}
 partload:{[dir]dir:hdb.sl hdb.p dir;,/{[dir;v]dload dir,"/",$v}[dir]'parts dir}
 parts:{[dir]dget (hdb.sl hdb.p dir),"/par.txt"}                    / a database's partition keys
+
+/ ---- .csv: KDB-X's csv module (2.9.2) --------------------------------------
+/ .csv.read file, .csv.read[file;"|"] or .csv.read[file;([frugal:1b])]: the table, every column typed from its text. Every row
+/ is looked at, not a sample, so a value the sample missed never turns into a null; the sample only says symbol or string.
+/ .csv.infer: what it found, a row a column. The reading is C (`csvt, src/csv.c); this checks the options and passes them on.
+csv.defaults:`delimiter`header`types`columns`nrows`sample`frugal`symMaxGranularity`discardEmpty`nulls`dateOrder!(",";1b;"";0#`;0N;5555;0b;10;0b;("N/A";"#N/A";"NULL";"null";"NaN";"nan";"None";"-");`ymd)
+csv.dl:{[s]e:-4#s;$[e~".tsv";`c$9;e~".psv";"|";","]}        / no delimiter given: from the file's name
+csv.ty:{[c]c:@[c;&c in "bhijfdpuvtncse";{`c$-32+`i$x}];c:@[c;&c="E";:;"F"];$[&/c in "BHIJFDPUVTNCS* ";c;`err"csv: a type is one of BHIJFDPUVTNCS* (a blank leaves the column out)"]}
+csv.args:{[a]f:hdb.p a 0;o:$[1=#a;()!();a 1];o:$[`c~@o;(,`delimiter)!,o;o];$[`m~@o;0;`err"csv: options are a delimiter or a dict"];k:!o;b:k@&~k in !csv.defaults;$[#b;`err"csv: unknown option ",$*b;0];u:csv.defaults,o;t:u`types;tn:$[`m~@t;!t;0#`];tc:csv.ty $[`m~@t;,/,'.t;`c~@t;,t;`C~@t;t;""];nl:u`nulls;nl:$[`C~@nl;,nl;nl];d:(`ymd`mdy`dmy)?`$$u`dateOrder;$[d>2;`err"csv: dateOrder is ymd, mdy or dmy";0];((f;$[`delimiter in k;*,u`delimiter;csv.dl f];(0+u`header;0+u`frugal;0+u`discardEmpty;u`sample;u`symMaxGranularity;d);nl;tn;tc;(),u`columns);u`nrows)}
+csv.rd:{[a]v:csv.args a;t:(`csvt(v 0))0;$[^v 1;t;((v 1)&#t)#t]}
+csv.inf:{[a]v:csv.args a;r:`csvt(v 0);t:r 0;i:r 1;([]column:cols t;index:!#cols t;qtype:i 0;empty:i 1;distinct:i 2;maxw:i 3)}
+csv.read:('[csv.rd;enlist])
+csv.infer:('[csv.inf;enlist])

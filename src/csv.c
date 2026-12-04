@@ -316,8 +316,12 @@ static void drop_pages(Csv *cv, size_t lo, size_t hi) {
 #endif
 }
 
-static inline int at_delim(const char *p, const char *e) {
-    return p >= e || *p == ',' || *p == '\n' || *p == '\r';
+/* The field delimiter: ',' unless .csv.read asks for another (tab, '|', ..). Set
+ * once at the start of a read, before any worker runs. */
+static char csv_dl = ',';
+
+static inline int at_delim(const char *p, const char *e, char dl) {
+    return p >= e || *p == dl || *p == '\n' || *p == '\r';
 }
 
 static const char *skip_blank(const char *p, const char *e) {
@@ -332,8 +336,8 @@ static const char *skip_blank(const char *p, const char *e) {
  * next one stay in the field, the quote with them ("a"b is a"b, as q), so
  * the content runs to there; field_str collapses "" pairs there too. */
 __attribute__((noinline, cold))   /* rare: kept out of the lexer that phase 1 inlines */
-static const char *lex_tail(const char *r, const char *e, const char **t, int *esc) {
-    for (; r < e && *r != ',' && *r != '\n' && *r != '\r'; r++)
+static const char *lex_tail(const char *r, const char *e, const char **t, int *esc, char dl) {
+    for (; r < e && *r != dl && *r != '\n' && *r != '\r'; r++)
         if (*r == '"' && r + 1 < e && r[1] == '"') *esc = 1;
     *t = r;
     return r;
@@ -344,7 +348,7 @@ static const char *lex_tail(const char *r, const char *e, const char **t, int *e
  * position of the byte that ended it (== e at the end). Inlined at every
  * call, as before the test after a closing quote: with it, gcc called it out
  * of line, a call per field in phase 1 and in the symbols' pass. */
-static inline __attribute__((always_inline)) const char *lex_field(const char *p, const char *e, const char **s, const char **t, int *esc) {
+static inline __attribute__((always_inline)) const char *lex_field(const char *p, const char *e, const char **s, const char **t, int *esc, char dl) {
     if (p < e && *p == '"') {
         const char *r = p + 1;
         *esc = 0; *s = r;
@@ -357,11 +361,11 @@ static inline __attribute__((always_inline)) const char *lex_field(const char *p
         }
         *t = r;
         if (r < e) r++;  /* the closing quote */
-        if (r < e && *r != ',' && *r != '\n' && *r != '\r') r = lex_tail(r, e, t, esc);
+        if (r < e && *r != dl && *r != '\n' && *r != '\r') r = lex_tail(r, e, t, esc, dl);
         return r;
     }
     const char *q = p;
-    while (q < e && *q != ',' && *q != '\n' && *q != '\r') q++;
+    while (q < e && *q != dl && *q != '\n' && *q != '\r') q++;
     *s = p; *t = q; *esc = 0;
     return q;
 }
@@ -375,11 +379,11 @@ static const char *row_next(const char *q, const char *e) {
     return q;
 }
 
-static const char *lex_row(const char *p, const char *e) {
+static inline __attribute__((always_inline)) const char *lex_row(const char *p, const char *e, char dl) {
     for (;;) {
         const char *s, *t; int esc;
-        const char *q = lex_field(p, e, &s, &t, &esc);
-        if (q < e && *q == ',') { p = q + 1; continue; }
+        const char *q = lex_field(p, e, &s, &t, &esc, dl);
+        if (q < e && *q == dl) { p = q + 1; continue; }
         return row_next(q, e);
     }
 }
@@ -514,17 +518,40 @@ static int libc_num(const char *s, size_t n, int fl, L *lv, F *fv) {
     return ok;
 }
 
+/* .csv.read reads numbers only as they are written plainly: [+-]digits, a point and an
+ * exponent; no blanks, hex, inf or nan (a "NaN" is a null by name there, not a float).
+ * Only on the slow path: the fast parsers take nothing else anyway. Set once a read. */
+static int csv_strict;
+static int plain_num(const char *s, const char *t, int fl) {
+    if (s < t && (*s == '-' || *s == '+')) s++;
+    const char *d = s;
+    while (s < t && *s >= '0' && *s <= '9') s++;
+    int nd = (int)(s - d);
+    if (!fl) return nd && s == t;
+    if (s < t && *s == '.') { s++; const char *f = s; while (s < t && *s >= '0' && *s <= '9') s++; nd += (int)(s - f); }
+    if (!nd) return 0;
+    if (s < t && (*s == 'e' || *s == 'E')) {
+        s++;
+        if (s < t && (*s == '-' || *s == '+')) s++;
+        const char *x = s; while (s < t && *s >= '0' && *s <= '9') s++;
+        if (s == x) return 0;
+    }
+    return s == t;
+}
+
 /* Non-empty content [s,t) as a Long / Float, or 0 if the reference would
  * reject it. */
 static int cell_long(const char *s, const char *t, L *v, unsigned char *uns) {
     int nz;
     if (fast_long(s, t, v, &nz) == t) { if (nz) *uns = 1; return 1; }
     if (t - s >= 19 && long19(s, t, v, uns)) return 1;
+    if (csv_strict && !plain_num(s, t, 0)) return 0;
     if (libc_num(s, (size_t)(t - s), 0, v, 0)) { *uns = 1; return 1; }
     return 0;
 }
 static int cell_float(const char *s, const char *t, F *v) {
     if (fast_float(s, t, v) == t) return 1;
+    if (csv_strict && !plain_num(s, t, 1)) return 0;
     return libc_num(s, (size_t)(t - s), 1, 0, v);
 }
 
@@ -1367,7 +1394,7 @@ done:
 /* Files with quotes past the header: one sequential pass with the real lexer
  * finds row starts to split at (a quoted field may hold newlines, so no byte
  * offset is safe to start from blind) and counts the rows. */
-static void rechunk_quoted(Csv *cv, size_t ds) {
+static inline __attribute__((always_inline)) void rechunk_dl(Csv *cv, size_t ds, char dl) {
     const char *b = cv->b, *e = b + cv->len, *p = b + ds;
     int nk = cv->nk, k = 0;
     size_t rows = 0, span = cv->len - ds, dropped = ds;
@@ -1381,11 +1408,16 @@ static void rechunk_quoted(Csv *cv, size_t ds) {
             next = k + 1 < nk ? ds + span / (size_t)nk * (size_t)(k + 1) : CSV_NONE;
         }
         rows++;
-        p = lex_row(p, e);
+        p = lex_row(p, e, dl);
         if ((size_t)(p - b) - dropped >= CSV_DROP) { drop_pages(cv, dropped, (size_t)(p - b)); dropped = (size_t)(p - b); }
     }
     for (k++; k < nk; k++) { cv->cb[k] = cv->len; cv->cr[k] = rows; }
     cv->cb[nk] = cv->len; cv->cr[nk] = rows;
+}
+
+static void rechunk_quoted(Csv *cv, size_t ds) {   /* a constant ',' in the usual read, as phase1 */
+    if (csv_dl == ',') rechunk_dl(cv, ds, ',');
+    else rechunk_dl(cv, ds, csv_dl);
 }
 
 /* ---- phase 1: parse ---------------------------------------------------- */
@@ -1396,17 +1428,18 @@ static void rechunk_quoted(Csv *cv, size_t ds) {
 static void refill(Csv *cv, int k, U j, size_t nrows, int m) {
     const char *b = cv->b, *e = b + cv->len, *p = b + cv->cb[k];
     uint64_t *slot = cv->col[j] + cv->cr[k];
+    const char dl = csv_dl;
     for (size_t i = 0; i < nrows; i++) {
         p = skip_blank(p, e);
         uint64_t v = null_bits(m);
         for (U f = 0;; f++) {
             const char *s, *t; int esc;
-            const char *q = lex_field(p, e, &s, &t, &esc);
+            const char *q = lex_field(p, e, &s, &t, &esc, dl);
             if (f == j && s != t) {
                 if (m == CM_SYM) v = (uint64_t)(p - b) + 1;
                 else { F d; if (!esc && cell_float(s, t, &d)) memcpy(&v, &d, 8); }
             }
-            if (q < e && *q == ',') { p = q + 1; continue; }
+            if (q < e && *q == dl) { p = q + 1; continue; }
             p = row_next(q, e);
             break;
         }
@@ -1416,15 +1449,15 @@ static void refill(Csv *cv, int k, U j, size_t nrows, int m) {
 
 /* Parses the field at p into column j, row `row` (the chunk's li-th row).
  * Returns where the field ended. */
-static const char *parse_cell(Csv *cv, int k, U j, const char *p, const char *e, size_t row, size_t li) {
+static inline __attribute__((always_inline)) const char *parse_cell(Csv *cv, int k, U j, const char *p, const char *e, size_t row, size_t li, char dl) {
     uint64_t *slot = cv->col[j] + row;
     unsigned char *m = &cv->lm[(size_t)k * cv->nc + j];
     if (p >= e || *p != '"') {
-        if (at_delim(p, e)) { *slot = null_bits(*m); return p; }
+        if (at_delim(p, e, dl)) { *slot = null_bits(*m); return p; }
         if (*m == CM_LONG) {
             L v; int nz;
             const char *q = fast_long(p, e, &v, &nz);
-            if (q && at_delim(q, e)) {
+            if (q && at_delim(q, e, dl)) {
                 *slot = (uint64_t)v;
                 if (nz) cv->uns[(size_t)k * cv->nc + j] = 1;
                 return q;
@@ -1432,11 +1465,11 @@ static const char *parse_cell(Csv *cv, int k, U j, const char *p, const char *e,
         } else if (*m == CM_FLOAT) {
             F d;
             const char *q = fast_float(p, e, &d);
-            if (q && at_delim(q, e)) { memcpy(slot, &d, 8); return q; }
+            if (q && at_delim(q, e, dl)) { memcpy(slot, &d, 8); return q; }
         }
     }
     const char *s, *t; int esc;
-    const char *q = lex_field(p, e, &s, &t, &esc);
+    const char *q = lex_field(p, e, &s, &t, &esc, dl);
     if (s == t) { *slot = null_bits(*m); return q; }
     if (*m == CM_LONG) {
         L v;
@@ -1456,8 +1489,9 @@ static const char *parse_cell(Csv *cv, int k, U j, const char *p, const char *e,
     return q;
 }
 
-static void phase1(void *ctx, int k) {
-    Csv *cv = (Csv *)ctx;
+/* dl is a constant ',' in the usual read (phase1 below), so the comma case
+ * compiles to the same loop as before .csv.read could pick a delimiter */
+static inline __attribute__((always_inline)) void phase1_dl(Csv *cv, int k, char dl) {
     U nc = cv->nc;
     const char *b = cv->b, *e = b + cv->len, *ce = b + cv->cb[k + 1], *p = b + cv->cb[k];
     unsigned char *lm = cv->lm + (size_t)k * nc;
@@ -1469,10 +1503,10 @@ static void phase1(void *ctx, int k) {
         U j = 0;
         for (;;) {
             const char *q;
-            if (j < nc) q = parse_cell(cv, k, j, p, e, r0 + i, i);
-            else { const char *s, *t; int esc; q = lex_field(p, e, &s, &t, &esc); }
+            if (j < nc) q = parse_cell(cv, k, j, p, e, r0 + i, i, dl);
+            else { const char *s, *t; int esc; q = lex_field(p, e, &s, &t, &esc, dl); }
             j++;
-            if (q < e && *q == ',') { p = q + 1; continue; }
+            if (q < e && *q == dl) { p = q + 1; continue; }
             p = row_next(q, e);
             break;
         }
@@ -1482,6 +1516,12 @@ static void phase1(void *ctx, int k) {
     }
     if (i != nr) cv->bad = 1;
     drop_pages(cv, dropped, cv->cb[k + 1]);
+}
+
+static void phase1(void *ctx, int k) {
+    Csv *cv = (Csv *)ctx;
+    if (csv_dl == ',') phase1_dl(cv, k, ',');
+    else phase1_dl(cv, k, csv_dl);
 }
 
 /* ---- phase 2: bring every chunk to its column's final mode ------------- */
@@ -1563,13 +1603,20 @@ static void unload_file(Csv *cv) {
 
 typedef struct { const char *s, *t; int esc; } Hdr;
 
-static int csv_cols(S path, A *names_out, A *cols_out) {
+static int opt_finish(Csv *cv, const CsvOpt *o, const char *fty, const unsigned char *gm, A names, A cols, size_t nr, A *info_out);
+
+/* o is 0 for csvr (types long, float, symbol, as always); .csv.read passes its
+ * options, and then *info_out gets what csv_read_opt documents. */
+static int csv_cols_o(S path, const CsvOpt *o, A *names_out, A *cols_out, A *info_out) {
     Csv cv;
     memset(&cv, 0, sizeof cv);
+    csv_dl = o ? o->dl : ',';
+    csv_strict = o != 0;
     if (!load_file(path, &cv)) return 0;
     const char *b = cv.b;
     Hdr *hdr = 0;
     char *sbuf = 0; size_t scap = 0;
+    char *fty = 0;
     int ok = 0;
 
     const char *e = b + cv.len, *p = b;
@@ -1577,7 +1624,8 @@ static int csv_cols(S path, A *names_out, A *cols_out) {
     p = skip_blank(p, e);
     if (p >= e) { CSV_MSG("csv: '%s' is empty\n", path); goto out; }
 
-    /* header row */
+    /* header row (without a header, the first row is only counted, and read as data) */
+    const char *h0 = p;
     U nc = 0, hcap = 16;
     free(hdr);
     hdr = (Hdr *)malloc(hcap * sizeof *hdr);
@@ -1588,13 +1636,13 @@ static int csv_cols(S path, A *names_out, A *cols_out) {
             if (!g) goto oom;
             hdr = g; hcap *= 2;
         }
-        const char *q = lex_field(p, e, &hdr[nc].s, &hdr[nc].t, &hdr[nc].esc);
+        const char *q = lex_field(p, e, &hdr[nc].s, &hdr[nc].t, &hdr[nc].esc, csv_dl);
         nc++;
-        if (q < e && *q == ',') { p = q + 1; continue; }
+        if (q < e && *q == csv_dl) { p = q + 1; continue; }
         p = row_next(q, e);
         break;
     }
-    size_t ds = (size_t)(p - b);
+    size_t ds = o && !o->header ? (size_t)(h0 - b) : (size_t)(p - b);
     cv.nc = nc;
 
     /* chunks: one per thread, starting just after a '\n' */
@@ -1629,14 +1677,34 @@ static int csv_cols(S path, A *names_out, A *cols_out) {
     A names = aS(nc);
     I *namev = (I *)_V(names);
     for (U c = 0; c < nc; c++) {
+        if (o && !o->header) { char nb[24]; snprintf(nb, sizeof nb, "col%u", c + 1); namev[c] = (I)sym(nb); continue; }
         char *s = field_str(hdr[c].s, hdr[c].t, hdr[c].esc, &sbuf, &scap);
         if (!s) { mr(names); goto oom; }
         namev[c] = (I)sym(s);
+    }
+    /* .csv.read: a column with a type given, or left out, is read as text, so
+     * its cells keep their place in the file and are typed from there */
+    if (o) {
+        fty = (char *)calloc(nc ? nc : 1, 1);
+        if (!fty) { mr(names); goto oom; }
+        for (U c = 0; c < nc; c++) {
+            if (!o->tyn) { if (c < o->nty) fty[c] = o->tyc[c]; }   /* a string of types: a column each, in order */
+            else for (U i = 0; i < o->nty; i++) if (o->tyn[i] == namev[c]) fty[c] = o->tyc[i];
+            if (o->nkeep) { int in = 0; for (U i = 0; i < o->nkeep; i++) in |= o->keep[i] == namev[c]; if (!in) fty[c] = ' '; }
+        }
     }
     A cols = aA(nc);
     A *colv = _A(cols);
     if (!nr) {
         for (U c = 0; c < nc; c++) colv[c] = aS(0);
+        if (o) {
+            unsigned char *gs = (unsigned char *)malloc(nc ? nc : 1);
+            if (!gs) { mr(names); mr(cols); goto oom; }
+            memset(gs, CM_SYM, nc);
+            ok = opt_finish(&cv, o, fty, gs, names, cols, 0, info_out);
+            free(gs);
+            if (!ok) goto oom;
+        }
         *names_out = names; *cols_out = cols; ok = 1;
         goto out;
     }
@@ -1647,8 +1715,15 @@ static int csv_cols(S path, A *names_out, A *cols_out) {
     unsigned char *gm = (unsigned char *)calloc(nc, 1);
     if (!cv.col || !cv.lm || !cv.uns || !gm) { free(gm); mr(names); for (U c = 0; c < nc; c++) colv[c] = aS(0); mr(cols); goto oom; }
     for (U c = 0; c < nc; c++) { colv[c] = aL((U)nr); cv.col[c] = (uint64_t *)_V(colv[c]); }
+    if (o) for (U c = 0; c < nc; c++) if (fty[c]) for (int k = 0; k < nk; k++) cv.lm[(size_t)k * nc + c] = CM_SYM;
 
     par_run(nk, phase1, &cv);
+    if (cv.bad && o) {
+        /* the reference reader knows no options: say so rather than read it wrong */
+        free(gm); mr(names); mr(cols);
+        CSV_MSG("csv: internal row-count mismatch on '%s'\n", path);
+        goto out;
+    }
     if (cv.bad) {
         /* cannot happen if phase 0 and phase 1 lex alike; never guess */
         free(gm); mr(names); mr(cols);
@@ -1665,6 +1740,14 @@ static int csv_cols(S path, A *names_out, A *cols_out) {
     cv.gm = gm;
     par_run(nk, phase2, &cv);
 
+    if (o) {
+        ok = opt_finish(&cv, o, fty, gm, names, cols, nr, info_out);
+        free(gm);
+        if (!ok) goto oom;
+        *names_out = names; *cols_out = cols;
+        goto out;
+    }
+
     /* symbols last, serially, column by column in row order: the order the
      * reference interns them in */
     for (U j = 0; j < nc; j++) {
@@ -1675,6 +1758,7 @@ static int csv_cols(S path, A *names_out, A *cols_out) {
         const uint64_t *off = cv.col[j];
         I empty = 0; int have_empty = 0;
         size_t dropped = 0, hi = 0;
+        const char dl = ',';   /* .csv.read returned above: plain csvr, and a constant here is ~10% on symbols */
         for (size_t r = 0; r < nr; r++) {
             if (!off[r]) {
                 if (!have_empty) { empty = (I)sym(""); have_empty = 1; }
@@ -1682,7 +1766,7 @@ static int csv_cols(S path, A *names_out, A *cols_out) {
                 continue;
             }
             const char *f = b + off[r] - 1, *s, *t; int esc;
-            const char *q = lex_field(f, e, &s, &t, &esc);
+            const char *q = lex_field(f, e, &s, &t, &esc, dl);
             char *str = field_str(s, t, esc, &sbuf, &scap);
             iv[r] = (I)sym(str ? str : "");
             if ((size_t)(q - b) > hi) hi = (size_t)(q - b);
@@ -1699,9 +1783,340 @@ oom:
     CSV_MSG("csv: out of memory reading '%s'\n", path);
 out:
     free(cv.col); free(cv.lm); free(cv.uns);
-    free(hdr); free(sbuf);
+    free(hdr); free(sbuf); free(fty);
     unload_file(&cv);
     return ok;
+}
+
+static int csv_cols(S path, A *names_out, A *cols_out) { return csv_cols_o(path, 0, names_out, cols_out, 0); }
+
+/* ======================================================================
+ * .csv.read (2.9.2): the columns typed from their text, as KDB-X's csv
+ * module. csvr's phases still read the numbers; a column with any other
+ * text in it kept each cell's place in the file, and is typed here from the
+ * bytes, every row of it, so nothing the inference did not expect turns
+ * into a null. A type given for a column is read the same way.
+ * ====================================================================== */
+
+/* what a cell can be read as; a column is the first type every one of its cells allows */
+enum { KB = 1, KJ = 2, KF = 4, KD = 8, KP = 16, KU = 32, KV = 64, KT = 128, KN = 256, KC = 512, KALL = 1023 };
+static const char kch[] = "BJFDPUVTNC";
+
+static int kword(const char *s, const char *t, const char *w) {   /* [s,t) is w, any case */
+    size_t n = strlen(w);
+    if ((size_t)(t - s) != n) return 0;
+    for (size_t i = 0; i < n; i++) if ((s[i] | 32) != w[i]) return 0;
+    return 1;
+}
+
+static int kdig(const char **p, const char *t, int lo, int hi, long long *v) {   /* lo..hi digits */
+    const char *s = *p; long long x = 0; int n = 0;
+    while (s < t && *s >= '0' && *s <= '9' && n < hi) { x = x * 10 + (*s - '0'); s++; n++; }
+    if (n < lo) return 0;
+    *p = s; *v = x;
+    return 1;
+}
+
+static long long kdays(long long y, long long m, long long d) {   /* days since 2000.01.01 (Hinnant) */
+    y -= m <= 2;
+    long long era = (y >= 0 ? y : y - 399) / 400, yoe = y - era * 400;
+    long long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    return era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 730425;
+}
+
+static int kdim(long long y, long long m) { return m == 2 ? 28 + (y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)) : 30 + (int)((m + (m > 7)) & 1); }
+
+/* A date at s: y-m-d, y.m.d or y/m/d, or with dord m/d/y or d/m/y. *e is just past it. */
+static int kdate(const char *s, const char *t, int dord, long long *days, const char **e) {
+    const char *p = s; long long a, b, c, y, m, d; char sep;
+    if (kdig(&p, t, 4, 4, &a)) {
+        if (p >= t || (*p != '-' && *p != '.' && *p != '/')) return 0;
+        sep = *p++;
+        if (!kdig(&p, t, 1, 2, &b) || p >= t || *p != sep) return 0;
+        p++;
+        if (!kdig(&p, t, 1, 2, &c)) return 0;
+        y = a; m = b; d = c;
+    } else {
+        if (!dord) return 0;
+        p = s;
+        if (!kdig(&p, t, 1, 2, &a) || p >= t || (*p != '/' && *p != '-' && *p != '.')) return 0;
+        sep = *p++;
+        if (!kdig(&p, t, 1, 2, &b) || p >= t || *p != sep) return 0;
+        p++;
+        if (!kdig(&p, t, 4, 4, &c)) return 0;
+        y = c; m = dord == 1 ? a : b; d = dord == 1 ? b : a;
+    }
+    if (p < t && *p >= '0' && *p <= '9') return 0;
+    if (m < 1 || m > 12 || d < 1 || d > kdim(y, m)) return 0;
+    *days = kdays(y, m, d); *e = p;
+    return 1;
+}
+
+/* h:m[:s[.f]] at s, in ns; *kind 1 h:m, 2 h:m:s, 3 to the ms, 4 finer, 5 past 23 hours. */
+static int ktime(const char *s, const char *t, long long *ns, int *kind, const char **e) {
+    const char *p = s; long long h, m, c = 0, f = 0; int k = 1, nf = 0;
+    if (!kdig(&p, t, 1, 2, &h) || p >= t || *p != ':') return 0;
+    p++;
+    if (!kdig(&p, t, 2, 2, &m) || m > 59) return 0;
+    if (p < t && *p == ':') {
+        p++;
+        if (!kdig(&p, t, 2, 2, &c) || c > 59) return 0;
+        k = 2;
+        if (p < t && *p == '.') {
+            p++;
+            while (p < t && *p >= '0' && *p <= '9') { if (nf < 9) f = f * 10 + (*p - '0'); nf++; p++; }
+            if (!nf) return 0;
+            for (int i = nf; i < 9; i++) f *= 10;
+            k = nf <= 3 ? 3 : 4;
+        }
+    }
+    if (p < t && *p >= '0' && *p <= '9') return 0;
+    *ns = ((h * 60 + m) * 60 + c) * 1000000000LL + f;
+    *kind = h > 23 ? 5 : k; *e = p;
+    return 1;
+}
+
+/* A timestamp: a date, then T, a blank or D and a time, then maybe Z; a date alone is midnight. */
+static int kstamp(const char *s, const char *t, int dord, long long *ns) {
+    long long d, x = 0; int k; const char *e, *e2;
+    if (!kdate(s, t, dord, &d, &e)) return 0;
+    if (e < t) {
+        if (*e != 'T' && *e != ' ' && *e != 'D') return 0;
+        if (!ktime(e + 1, t, &x, &k, &e2)) return 0;
+        if (e2 < t && !(e2 + 1 == t && *e2 == 'Z')) return 0;
+    }
+    *ns = d * 86400000000000LL + x;
+    return 1;
+}
+
+static int knull(const char *s, const char *t, const CsvOpt *o) {   /* empty, or a placeholder */
+    size_t n = (size_t)(t - s);
+    if (!n) return 1;
+    for (U i = 0; i < o->nnull; i++) if (o->nulll[i] == n && !memcmp(o->nullv[i], s, n)) return 1;
+    return 0;
+}
+
+static unsigned kcell(const char *s, const char *t, int esc, const CsvOpt *o) {
+    if (knull(s, t, o)) return KALL;
+    if (esc) return 0;
+    size_t n = (size_t)(t - s);
+    if (n == 1) {
+        char c = (char)(*s | 32);
+        unsigned m = KC;
+        if (c == 't' || c == 'f' || c == 'y' || c == 'n') m |= KB;
+        if (*s == '0' || *s == '1') m |= KB | KJ | KF;
+        else if (*s >= '2' && *s <= '9') m |= KJ | KF;
+        return m;
+    }
+    if (kword(s, t, "true") || kword(s, t, "false") || kword(s, t, "yes") || kword(s, t, "no")) return KB;
+    const char *u = s;
+    while (u < t && (*u == ' ' || *u == '\t')) u++;
+    char c0 = u < t ? *u : 0;
+    if ((c0 >= '0' && c0 <= '9') || c0 == '-' || c0 == '+' || c0 == '.') {
+        L v; unsigned char usg = 0; F d; long long x; int k; const char *e;
+        if (cell_long(s, t, &v, &usg)) return KJ | KF;
+        if (kdate(s, t, o->dord, &x, &e)) return e == t ? KD | KP : kstamp(s, t, o->dord, &x) ? KP : 0;
+        if (ktime(s, t, &x, &k, &e) && e == t)
+            return k == 1 ? KU | KV | KT | KN : k == 2 ? KV | KT | KN : k == 3 ? KT | KN : KN;
+        return cell_float(s, t, &d) ? KF : 0;
+    }
+    return 0;
+}
+
+static int kbool(const char *s, const char *t) {
+    return (t - s == 1 && (*s == '1' || (*s | 32) == 't' || (*s | 32) == 'y')) || kword(s, t, "true") || kword(s, t, "yes");
+}
+
+/* row r of a text column: its content, 0 when the cell is empty */
+static int kfield(Csv *cv, U j, size_t r, const char **s, const char **t, int *esc) {
+    uint64_t off = cv->col[j][r];
+    if (!off) { *s = *t = ""; *esc = 0; return 0; }
+    lex_field(cv->b + off - 1, cv->b + cv->len, s, t, esc, csv_dl);
+    return 1;
+}
+
+static UC ktype(char c) {
+    switch (c) {
+        case 'B': return tB; case 'H': return tH; case 'I': return tI; case 'J': return tL; case 'F': return tF;
+        case 'D': return tDT; case 'P': return tNP; case 'U': return tMN; case 'V': return tSC; case 'T': return tTM;
+        case 'N': return tSP; case 'C': return tC; case 'S': return tS; default: return tA;   /* '*' */
+    }
+}
+
+/* A text column read as type c, from the bytes. 0 out of memory. */
+static A kconv(Csv *cv, U j, size_t nr, char c, const CsvOpt *o, char **sbuf, size_t *scap) {
+    UC tt = ktype(c);
+    A z = c == '*' ? (nr ? aA((U)nr) : aA0(1)) : an((U)nr, c == 'B' ? tG : tt);   /* an empty general list keeps its prototype (aA0) */   /* a bool list is bits: bytes first, packed at the end */
+    if (!z) return 0;
+    void *dst = _V(z);
+    I esym = 0; int have = 0;
+    for (size_t r = 0; r < nr; r++) {
+        const char *s, *t; int esc;
+        kfield(cv, j, r, &s, &t, &esc);
+        int nul = c != 'S' && c != '*' ? knull(s, t, o) : 0;
+        long long x = 0; int k; const char *e; L v; unsigned char usg; F d;
+        switch (c) {
+        case 'B': ((G *)dst)[r] = (G)(!nul && !esc && kbool(s, t)); break;
+        case 'H': ((H *)dst)[r] = (H)(nul || esc || !cell_long(s, t, &v, &usg) || v < -32767 || v > 32767 ? (H)0x8000 : (H)v); break;
+        case 'I': ((I *)dst)[r] = nul || esc || !cell_long(s, t, &v, &usg) || v < -2147483647LL || v > 2147483647LL ? NIT : (I)v; break;
+        case 'J': ((L *)dst)[r] = nul || esc || !cell_long(s, t, &v, &usg) ? NL : v; break;
+        case 'F': if (nul || esc || !cell_float(s, t, &d)) d = NF; ((F *)dst)[r] = d; break;
+        case 'D': ((I *)dst)[r] = !nul && !esc && kdate(s, t, o->dord, &x, &e) && e == t && x == (I)x ? (I)x : NIT; break;
+        case 'P': ((L *)dst)[r] = !nul && !esc && kstamp(s, t, o->dord, &x) ? (L)x : NL; break;
+        case 'U': case 'V': case 'T': case 'N': {
+            int okt = !nul && !esc && ktime(s, t, &x, &k, &e) && e == t;
+            if (c == 'N') { ((L *)dst)[r] = okt ? (L)x : NL; break; }
+            long long q = c == 'U' ? 60000000000LL : c == 'V' ? 1000000000LL : 1000000LL;
+            ((I *)dst)[r] = okt && x / q <= 2147483647LL ? (I)(x / q) : NIT;
+            break; }
+        case 'C': ((C *)dst)[r] = !nul && s < t ? *s : ' '; break;
+        case 'S': {
+            if (s == t) { if (!have) { esym = (I)sym(""); have = 1; } ((I *)dst)[r] = esym; break; }
+            char *str = field_str(s, t, esc, sbuf, scap);
+            ((I *)dst)[r] = (I)sym(str ? str : "");
+            break; }
+        default: {   /* '*' */
+            char *str = s < t ? field_str(s, t, esc, sbuf, scap) : 0;
+            ((A *)dst)[r] = str ? aCz(str) : aC(0);
+            break; }
+        }
+    }
+    return c == 'B' ? cB(z) : z;
+}
+
+/* The types of a column that csvr read as numbers: 0/1 is boolean, as KDB-X; frugal narrows. */
+static A knum(A col, int mode, size_t nr, const CsvOpt *o, char *ty, B *empty) {
+    if (mode == CM_FLOAT) { *ty = 'F'; return col; }
+    const L *v = (const L *)_V(col);
+    int bin = 1, any = 0, nul = 0; L lo = 0, hi = 0;
+    for (size_t r = 0; r < nr; r++) {
+        if (v[r] == NL) { nul = 1; continue; }   /* blanks don't count, as KDB-X: 0/1 with blanks is boolean */
+        if (!any) lo = hi = v[r], any = 1;
+        if (v[r] < lo) lo = v[r];
+        if (v[r] > hi) hi = v[r];
+        if (v[r] != 0 && v[r] != 1) bin = 0;
+    }
+    if (!any) { *empty = 1; mr(col); A z = aC((U)nr); if (z) memset(_V(z), ' ', nr); *ty = 'C'; return z; }
+    if (bin) { A z = an((U)nr, tG); if (!z) return 0; for (size_t r = 0; r < nr; r++) ((G *)_V(z))[r] = (G)(v[r] == 1); mr(col); *ty = 'B'; return cB(z); }
+    /* a short or int column has no null in Amber yet: one with blanks stays long, so no blank turns into a number */
+    if (o->frugal && !nul && lo >= -32767 && hi <= 32767) {
+        A z = an((U)nr, tH); if (!z) return 0;
+        for (size_t r = 0; r < nr; r++) ((H *)_V(z))[r] = v[r] == NL ? (H)0x8000 : (H)v[r];
+        mr(col); *ty = 'H'; return z;
+    }
+    if (o->frugal && !nul && lo >= -2147483647LL && hi <= 2147483647LL) {
+        A z = aI((U)nr); if (!z) return 0;
+        for (size_t r = 0; r < nr; r++) ((I *)_V(z))[r] = v[r] == NL ? NIT : (I)v[r];
+        mr(col); *ty = 'I'; return z;
+    }
+    *ty = 'J';
+    return col;
+}
+
+/* A text column: the type every row allows, or symbol or string by how many
+ * distinct values the sampled rows hold (symMaxGranularity). */
+static A ktext(Csv *cv, U j, size_t nr, const CsvOpt *o, char force, char *ty, B *empty, L *distinct, L *width, char **sbuf, size_t *scap) {
+    unsigned m = KALL; L w = 0;
+    /* the sample for symbol or string: 10 blocks, the first rows and 9 spread over the rest, as KDB-X */
+    size_t want = o->sample <= 0 || (size_t)o->sample >= nr ? nr : (size_t)o->sample, blk = want / 10 ? want / 10 : 1;
+    size_t stop = want < ((size_t)1 << 20) ? want : ((size_t)1 << 20);   /* distinct values counted exactly up to a million */
+    size_t cap = 16; while (cap < 2 * stop + 2) cap <<= 1;
+    uint64_t *hs = force ? 0 : (uint64_t *)calloc(cap, 8);
+    if (!force && !hs) return 0;
+    size_t nd = 0, ns = 0;
+    for (size_t r = 0; r < nr && !force; r++) {
+        const char *s, *t; int esc;
+        kfield(cv, j, r, &s, &t, &esc);
+        if (t - s > w) w = (L)(t - s);
+        if (m) m &= kcell(s, t, esc, o);
+        int in = want == nr || r % ((nr - blk) / 9 + 1) < blk;   /* block starts spread over the file */
+        if (!in || knull(s, t, o)) continue;   /* blanks are not values */
+        ns++;
+        if (nd >= stop) continue;   /* string already: no need to count further */
+        uint64_t h = 1469598103934665603ull;
+        for (const char *p = s; p < t; p++) h = (h ^ (unsigned char)*p) * 1099511628211ull;
+        h |= 1;   /* 0 is a free slot */
+        size_t i = h & (cap - 1);
+        while (hs[i] && hs[i] != h) i = (i + 1) & (cap - 1);
+        if (!hs[i]) { hs[i] = h; nd++; }
+    }
+    free(hs);
+    *width = w; *distinct = (L)nd;
+    char c = force;
+    if (!c) {
+        if (m == KALL) {   /* nothing in it */
+            *empty = 1;
+            A z = aC((U)nr); if (z) memset(_V(z), ' ', nr);
+            *ty = 'C';
+            return z;
+        }
+        for (int i = 0; i < 10 && !c; i++) if (m >> i & 1) c = kch[i];
+        if (!c) c = (L)nd * 100 < (L)(o->gran > 0 ? o->gran : 100) * (L)(ns ? ns : 1) ? 'S' : '*';
+    }
+    A z = kconv(cv, j, nr, c, o, sbuf, scap);
+    if (z && !force && c == 'J') {   /* as a long column csvr read: 0 and 1 only is boolean, frugal narrows */
+        char t2 = 'J'; B e2 = 0;
+        z = knum(z, CM_LONG, nr, o, &t2, &e2);
+        c = t2;
+    }
+    *ty = c;
+    return z;
+}
+
+/* Types every kept column, leaves out the rest (and the empty ones with
+ * discardEmpty), and builds *info_out. Frees names and cols on failure. */
+static int opt_finish(Csv *cv, const CsvOpt *o, const char *fty, const unsigned char *gm, A names, A cols, size_t nr, A *info_out) {
+    U nc = _n(cols), m = 0;
+    A *colv = _A(cols);
+    I *namev = (I *)_V(names);
+    char *tys = (char *)malloc(nc + 1), *sbuf = 0; size_t scap = 0;
+    B *emf = (B *)calloc(nc + 1, 1);
+    L *dc = (L *)calloc(nc + 1, 8), *wd = (L *)calloc(nc + 1, 8);
+    int ok = tys && emf && dc && wd;
+    for (U j = 0; ok && j < nc; j++) {
+        char f = fty ? fty[j] : 0;
+        if (f == ' ') { mr(colv[j]); colv[j] = 0; continue; }
+        A z;
+        char ty = 0; B ee = 0; L d = 0, w = 0;
+        if (gm[j] == CM_SYM || f) z = ktext(cv, j, nr, o, f, &ty, &ee, &d, &w, &sbuf, &scap);
+        else {
+            if (gm[j] == CM_FLOAT) _T(colv[j]) = tF;
+            z = knum(colv[j], gm[j], nr, o, &ty, &ee);
+            colv[j] = 0;
+        }
+        if (gm[j] == CM_SYM || f) { mr(colv[j]); colv[j] = 0; }
+        if (!z) { ok = 0; break; }
+        if (o->discard && ee && !f) { mr(z); continue; }
+        colv[m] = z; namev[m] = namev[j];
+        tys[m] = ty; emf[m] = ee; dc[m] = d; wd[m] = w;
+        if (m != j) colv[j] = 0;
+        m++;
+    }
+    free(sbuf);
+    if (!ok) {
+        for (U j = m; j < nc; j++) if (colv[j]) { mr(colv[j]); colv[j] = 0; }
+        free(tys); free(emf); free(dc); free(wd);
+        _n(cols) = m;   /* the kept ones only: the rest are freed */
+        if (!m) colv[0] = emp(tC);   /* an empty general list's prototype, as aA0: m0 frees one item of it */
+        mr(names); mr(cols);
+        return 0;
+    }
+    _n(names) = m; _n(cols) = m;
+    if (!m) colv[0] = emp(tC);   /* every column left out: as aA0 */
+    A ie = an(m, tG), id = aL(m), iw = aL(m);
+    MC(_V(ie), emf, m); ie = cB(ie); MC(_V(id), dc, (size_t)m * 8); MC(_V(iw), wd, (size_t)m * 8);
+    A it = aCn(tys, m);
+    free(tys); free(emf); free(dc); free(wd);
+    if (info_out) { A iv = aA(4); _A(iv)[0] = it; _A(iv)[1] = ie; _A(iv)[2] = id; _A(iv)[3] = iw; *info_out = iv; }
+    else { mr(it); mr(ie); mr(id); mr(iw); }
+    return 1;
+}
+
+A csv_read_opt(S path, const CsvOpt *o, A *info) {
+    A names, cols;
+    *info = 0;
+    if (!csv_cols_o(path, o, &names, &cols, info)) return eo0();
+    return flp(exc(names, cols));
 }
 
 A csv_read(S path) {
@@ -1989,4 +2404,35 @@ int csv_selftest(void) {
     ok = ok && check_file("/nonexistent/.amber_csv_missing.csv", 0, "missing file");
     csv_quiet = 0;
     return ok;
+}
+
+/* `csvt (path;delimiter;header frugal discardEmpty sample granularity dateOrder;nulls;typed names;their chars;kept names):
+ * the table and its info, for .csv.read and .csv.infer (amber.k). Everything as lists, so the k side does the checking. */
+A csvtT(A x) {
+    if (_t(x) != tA || _n(x) != 7) return et(x);
+    A *a = (A *)_V(x);
+    A pa = a[0], dl = a[1], nu = a[2], nl = a[3], tn = a[4], tc_ = a[5], kp = a[6];
+    if (_tP(pa) || _tP(nu) || _tP(nl) || _tP(tn) || _tP(tc_) || _tP(kp)) return et(x);
+    if (_t(pa) != tC || (_t(dl) != tc && (_t(dl) != tC || _n(dl) != 1)) || _t(nu) < tB || _t(nu) > tL || _n(nu) != 6
+        || (_n(nl) && _t(nl) != tA) || (_n(tn) && _t(tn) != tS) || (_n(tc_) && _t(tc_) != tC) || (_n(tn) && _n(tn) != _n(tc_))
+        || (_n(kp) && _t(kp) != tS)) return et(x);
+    U nn = _n(nl);
+    for (U i = 0; i < nn; i++) { A s = ((A *)_V(nl))[i]; if (_t(s) != tC && _t(s) != tc) return et(x); }   /* "-" is a char, not a string */
+    char buf[4096];
+    if (_n(pa) >= sizeof buf) { mr(x); return ez0(); }
+    memcpy(buf, _V(pa), _n(pa)); buf[_n(pa)] = 0;
+    L v[6];   /* any integer width: a short literal list is stored as shorts */
+    for (int i = 0; i < 6; i++) { UC k = _t(nu); V *b = _V(nu); v[i] = k == tL ? ((L *)b)[i] : k == tI ? ((I *)b)[i] : k == tH ? ((H *)b)[i] : ((UC *)b)[i]; }
+    const char *nv[64]; U nlen[64];
+    if (nn > 64) nn = 64;
+    char nc1[64];
+    for (U i = 0; i < nn; i++) { A s = ((A *)_V(nl))[i]; if (_t(s) == tc) { nc1[i] = (char)_v(s); nv[i] = nc1 + i; nlen[i] = 1; } else { nv[i] = (const char *)_V(s); nlen[i] = _n(s); } }
+    CsvOpt o = { _t(dl) == tc ? (char)_v(dl) : ((char *)_V(dl))[0], (int)v[0], (int)v[1], (int)v[2], v[3], (int)v[4], (int)v[5],
+                 nn, nv, nlen, _n(tc_), _n(tn) ? (const I *)_V(tn) : 0, (const char *)_V(tc_), _n(kp), (const I *)_V(kp) };
+    A info = 0;
+    A t = csv_read_opt(buf, &o, &info);
+    mr(x);
+    if (!info) return t;   /* an error */
+    A z = aA(2); ((A *)_V(z))[0] = t; ((A *)_V(z))[1] = info;
+    return z;
 }

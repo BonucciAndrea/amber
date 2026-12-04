@@ -654,7 +654,10 @@ NI A2(iex,/*01*/P(!x,y)Y(RmMA(r2f(iex,x,y))RT_A(rsz(yN,iex(x,fir(y))))Rs(as(0))R
 A2(ie,/*00*/x==CAT?emp(yt):iex(x,fir(yR)))
 Z __attribute__((always_inline)) inline A prj_(A x,CO A*a,U n)_(XmMA(x8(a,n))U k=MAX(n,xK);F(n,k-=a[i]!=GAP)x=(xtp?val:aA1)(xR);I i=0,j=1;W(i<n&&j<xn,I(xA[j]==GAP,xA[j]=a[i++])j++)W(i<n,PSH(x,a[i++]))P(xn>9,ez(x))AT(tp,AK(k,x)))
 AX(prj,prj_(x,a,n))   //prj_: inlined into d3s, d4s (an amend at more than one level), as prj(DOT,..) was
-A2(com,/*01*/AK(yK,AT(tq,aA2(xR,y))))
+A2(com,/*01*/A z_=AK(yK,AT(tq,aA2(xR,y)));_E(z_)=0;z_)
+// 2.9.2: q's '[f;enlist] (Q.cmp, amber.k): a composition that takes 1 to 8 arguments, f of them as one list, as q.
+// _E 1 marks it; its rank is 1, so no call of it is a projection.
+X1(vcmpT,RA(P(xn-2,et(x))A f=_R(xx),g=_R(xy);mr(x);A z_=AK(1,AT(tq,aA2(f,g)));_E(z_)=1;z_)R_(et(x)))
 Z A iM(A x,L i)_(Q(xtM);A y=xy;Q(ytA);P(!yn,am(_R(xx),rs0(enl(io(yx,i)))))A z=aA(yn);Fj(zn,zA[j]=io(yA[j],i))am(_R(xx),sqz(z)))   //no columns: 0# of the prototype's row, a table when rows are dicts
 A ii(A x/*0*/,U i)_(X(RA(_R(xa))RC(ac(xc))RG(ai(xg))RH(ai(xh))RI(ai(xi))RL(al(xl))RF(af(xf))RS(as(xi))Rm(ii(xy,i))RM(iM(x,i))RE(az(*xL+i))RB(ai(xG[i>>3]>>(i&7)&1))RQV(UC k=TQA(xt);TQVN(xt)?AT(k,al(xl)):atq(k,xi))R_(xR))0)
 A io(A x/*0*/,L i)_(X(RE(i<(W)(xL[1]-*xL)?az(*xL+i):_R(cn[tl]))RT_E(i<(W)xn?ii(x,i):xn?mqn(ii(x,0)):xtA?_R(xx):_R(cn[xt]))Rt(xR)Rm(io(xy,i))RM(iM(x,i)))0)
@@ -1007,8 +1010,8 @@ A ktan(A),kasn(A),kacs(A),katn(A),qstT(A),md5T(A),qesT(A),qegT(A),rndT(A),minvT(
 //`fdv(x;y): ints x floor-divided by a positive int y, exactly: what (-y)!x is, as a name, since -3! -8! -9! are system
 //functions (q's show, -8! and -9!) and the libraries divide by any y (2.9.0)
 Z A1(fdvC,P(_tP(x)||_t(x)>=tM||_n(x)-2,et(x))A a=ii(x,0),d=ii(x,1);x(0);P(!_tz(d),mr(a);et(d))L v=gl(d);P(v<=0||v==NL,et(a))A m=az(-v);A r=mod(m,a);mr(m);r)
-ZN A sym1(I v,A x)_(V*amxf=am_ext_verb_lookup(v);P(amxf,((A1*)amxf)(x))Z CO C s[][4] __attribute__((aligned(4)))={"k","j","p","t","x","hex","err","argv","env","dlt","js","pri","prng","sin","cos","exp","ln","fb","sa","ua","pa","ga","at","pe","ema","wj","mkd","mkt","mkp","plt","cdl","aex","aim","bi","aj","arn","dgn","simd","vmd","para","csvr","csv0","csvx","astt","diag","ajs","wjb","mw","xs","srt","rdl","sbb","sbt","wsm","memb","gagg","sumn","ejx","cvm","prn","hnl","abs","wcol","rcol","fsz","ldir","wtn","senc","gagm","hh","mm","sec","tjn","exit","lk","ins","wmul","qmc","nsd","ewt","ech","tan","asin","acos","atan","qst","md5","qes","qeg","rnd","minv","mku","mkv","mkm","mkn","dmo","mod","fdv","qho","qhc","qlog","ser","des","tzo","wcq","trv","dlk","duk","drc","acl","hdel","mmu","exit"};
- G(&kst,js1,qp,qt,frk,hex,err,qa,qe,dltC,qjs,qpri,prng,ksin,kcos,kexp,klog,qfb,qsa,qua,qpa,qga,qat,peachC,emaC,wjc,mkdt,mktm,mknp,plotC,candleC,arrowExport,arrowImport,binfo,ajc,arnT,dgnT,simdT,vmdT,parT,csvrT,csv0T,csvxT,astT,qdiag,ajsC,wjbC,mwC,xsC,qsrt,rdlC,sbbC,sbtC,wsmC,membC,gaggT,sumnT,ejxC,cvmC,prnT,hnlT,kabs,wcolT,rcolT,fszT,ldirT,wtnT,sencT,gaggM,hhC,mmC,secC,tjnC,qx,lkT,qins,wmulT,qmcT,nsdT,ewtT,qech,ktan,kasn,kacs,katn,qstT,md5T,qesT,qegT,rndT,minvT,mkmn,mksc,mkmo,mksp,dmoC,modC,fdvC,qhopen,qhclose,qlog0,ser8,des9,qtzo,wcolqT,qtrv,dlkT,dukT,drcT,acolT,qhdel,mmuT,qexit,ed)[fI((V*)s,L(s),v)](x))   //found by a scan in this order: dlt (amber.k's deltas, each call) early, exit last
+ZN A sym1(I v,A x)_(V*amxf=am_ext_verb_lookup(v);P(amxf,((A1*)amxf)(x))Z CO C s[][4] __attribute__((aligned(4)))={"k","j","p","t","x","hex","err","argv","env","dlt","js","pri","prng","sin","cos","exp","ln","fb","sa","ua","pa","ga","at","pe","ema","wj","mkd","mkt","mkp","plt","cdl","aex","aim","bi","aj","arn","dgn","simd","vmd","para","csvr","csv0","csvx","csvt","vcmp","astt","diag","ajs","wjb","mw","xs","srt","rdl","sbb","sbt","wsm","memb","gagg","sumn","ejx","cvm","prn","hnl","abs","wcol","rcol","fsz","ldir","wtn","senc","gagm","hh","mm","sec","tjn","exit","lk","ins","wmul","qmc","nsd","ewt","ech","tan","asin","acos","atan","qst","md5","qes","qeg","rnd","minv","mku","mkv","mkm","mkn","dmo","mod","fdv","qho","qhc","qlog","ser","des","tzo","wcq","trv","dlk","duk","drc","acl","hdel","mmu","exit"};
+ G(&kst,js1,qp,qt,frk,hex,err,qa,qe,dltC,qjs,qpri,prng,ksin,kcos,kexp,klog,qfb,qsa,qua,qpa,qga,qat,peachC,emaC,wjc,mkdt,mktm,mknp,plotC,candleC,arrowExport,arrowImport,binfo,ajc,arnT,dgnT,simdT,vmdT,parT,csvrT,csv0T,csvxT,csvtT,vcmpT,astT,qdiag,ajsC,wjbC,mwC,xsC,qsrt,rdlC,sbbC,sbtC,wsmC,membC,gaggT,sumnT,ejxC,cvmC,prnT,hnlT,kabs,wcolT,rcolT,fszT,ldirT,wtnT,sencT,gaggM,hhC,mmC,secC,tjnC,qx,lkT,qins,wmulT,qmcT,nsdT,ewtT,qech,ktan,kasn,kacs,katn,qstT,md5T,qesT,qegT,rndT,minvT,mkmn,mksc,mkmo,mksp,dmoC,modC,fdvC,qhopen,qhclose,qlog0,ser8,des9,qtzo,wcolqT,qtrv,dlkT,dukT,drcT,acolT,qhdel,mmuT,qexit,ed)[fI((V*)s,L(s),v)](x))   //found by a scan in this order: dlt (amber.k's deltas, each call) early, exit last
 /* ---- tacit trains: hook (f g) and fork (f g h) --------------------------
  * A general list of length 2 or 3 whose every element is a function becomes a
  * TRAIN when it is applied (a `::` in it is data, as in ngn/k, so such a list is
@@ -1033,10 +1036,10 @@ NI A2(_1,/*01*/P(!_t0(x)&&_T(x)==to&&_k(x)==1,run(x,&y,1))   //2.9.1: a lambda o
   Rq(_1(xx,N(_1(xy,y))))Rr(w1(xE,xx,y))Rs(sym1(xv,y))Ri(qcall(xv,y))Ru(v1[xv](y))Rw(AK(xv-1<3u&&yK==2?1:ytU?yK:1,AW(xv,aV(tr,1,&y))))Rx(ext(x,&y,1))R_(et(y)))0)
 A3(_2,/*001*/{I tn=istrain(x);if(tn)return trn2(x,y,z,tn);}P(!xtt,i2(x,y,z))A a[]={y,z};U k=xK;P(2<k,yR;prj(x,a,2))
  X(Ro(yR;run(x,a,2))Rp(P(k>6,er(z))yR;I m=xn-1,j=0;Ab8;F(m,b[i]=xA[i+1]==GAP&&j<2?a[j++]:_R(xA[i+1]))I l=MAX(0,2-j);P(l+m>8,mrn(m,b);er8(a+j,2-j))MC(b+m,a+j,8*l);_8(xx,b,m+l))
-  Rq(_1(xx,N(_2(xy,y,z))))Rr(z(w2(xE,xx,yR,z)))Rv(v2[xv](y,z))Rw(P(!xv,com(y,z))x=Nz(x1(yR));x(x1(z)))Rx(ext(x,A8(yR,z),2))R_(et(z)))0)
+  Rq(P(_E(x)==1,_1(xx,N(sqz(aA2(yR,z)))))_1(xx,N(_2(xy,y,z))))Rr(z(w2(xE,xx,yR,z)))Rv(v2[xv](y,z))Rw(P(!xv,com(y,z))x=Nz(x1(yR));x(x1(z)))Rx(ext(x,A8(yR,z),2))R_(et(z)))0)
 AX(_8,/*01..1*/Q(n)P(n==1,x1(*a))P(n==2&&!xtp,A y=*a;y(x2(y,a[1])))P(!xtt,i8(x,a,n))U k=xK;P(n<k,prj(x,a,n))
  X(Ro(run(x,a,n))Rp(I m=xn-1,j=0;Ab8;F(m,b[i]=xA[i+1]==GAP&&j<n?a[j++]:_R(xA[i+1]))I l=MAX(0,n-j);P(l+m>8,mrn(m,b);er8(a+j,n-j))MC(b+m,a+j,8*l);_8(xx,b,m+l))
-   Rq(_1(xx,N(_8(xy,a,n))))Rr(w8(xE,xx,a,n))Rv(x=v8[xv](a,n);mrn(n-1,a+1);x)Rx(ext(x,a,n))R_(et8(a,n)))0)
+   Rq(P(_E(x)==1,A l=aA(n);MC(_V(l),a,8*n);_1(xx,N(sqz(l))))_1(xx,N(_8(xy,a,n))))Rr(w8(xE,xx,a,n))Rv(x=v8[xv](a,n);mrn(n-1,a+1);x)Rx(ext(x,a,n))R_(et8(a,n)))0)
 A1(jS,cS(jc('.',str(x))))//join symbols with "."
 X1(val,RA(P(!xn,x)P(xn==1,fir(x))P(xn>9,ez(x))x=mut(x);A y=_8(xx,&xy,xn-1);AN(1,x);x(y))RmM(x(_R(xy)))RE(gZ(x))RC(x=str0(x);x(evn(xV,xV+xn,0)))Rc(val(enl(x)))RsS(gg(x))
  Ropq(AT(tA,mut(x)))Rr(cat10(AT(tA,mut(x)),aw+xE))Ruvw(ai(xv))R_(x))

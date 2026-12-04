@@ -93,6 +93,44 @@ CQ5:CQ[`q5;"v\n12345678901234567890\n7\n"];CQ6:CQ[`q6;"v\n-9223372036854775809\n
 t[`csvrBigInt;(`csvr CQ5;`csvr CQ6);(+(,`v)!,1.2345678901234567e19 7.0;+(,`v)!,-9.223372036854776e18 1.0)]
 t[`csvrInt64Ends;`csvr CQ[`q7;"v\n9223372036854775807\n-9223372036854775807\n"];+(,`v)!,9223372036854775807 -9223372036854775807]
 
+/ ---- .csv.read (2.9.2): KDB-X's csv module, every column typed from its text -----
+/ every row is looked at, so a value past the sample never turns into a null (csvReadEveryRow)
+CX1:CQ[`r1;"s,p,z,d,t,b,c\nAAPL,1.5,10,2026-01-02,10:00:01,true,x\nMSFT,2,,2026-01-03,10:00:02,no,y\n"];CR1:.csv.read CX1
+t[`csvReadInfer;(.csv.infer CX1)`qtype;"*FJDVBC"]
+t[`csvReadVals;(CR1`p;CR1`z;CR1`d;CR1`t;CR1`b;CR1`c;CR1`s);(1.5 2.0;10 0N;2026.01.02 2026.01.03;10:00:01 10:00:02;10b;"xy";("AAPL";"MSFT"))]
+t[`csvReadPsv;.csv.read CQ[`r2.psv;"a|b\n1|x\n2|y\n"];+`a`b!(1 2;"xy")]
+t[`csvReadDelim;.csv.read[CQ[`r3;"a;b\n1;2\n3;4\n"];";"];+`a`b!(1 3;2 4)]
+t[`csvReadTsv;.csv.read CQ[`r4.tsv;"a",(`c$9),"b\n5",(`c$9),"6\n"];+`a`b!(,5;,6)]
+CX5:CQ[`r5;"a,b,c\n1,40000,5\n2,3,\n"]
+t[`csvReadFrugal;.csv.infer[CX5;([frugal:1b])]`qtype;"HIJ"]
+t[`csvReadNoFrugal;(.csv.infer CX5)`qtype;"JJJ"]
+CX6:CQ[`r6;"a,b\n1,N/A\n2,7\n"]
+t[`csvReadNulls;(.csv.read CX6)`b;0N 7]
+t[`csvReadNullsOpt;(.csv.read[CX6;([nulls:,"7"])])`b;("N/A";,"7")]
+t[`csvReadTypeF;(.csv.read[CX1;([types:`z`s!"FS"])])`z;10 0n]
+t[`csvReadTypeS;(.csv.read[CX1;([types:`z`s!"FS"])])`s;`AAPL`MSFT]
+t[`csvReadSkip;cols .csv.read[CX1;([types:`p`d!"  "])];`s`z`t`b`c]
+t[`csvReadCols;cols .csv.read[CX1;([columns:`d`s])];`s`d]
+t[`csvReadNrows;#.csv.read[CX1;([nrows:1])];1]
+t[`csvReadNoHeader;.csv.read[CQ[`r7;"1,x\n2,y\n"];([header:0b])];+`col1`col2!(1 2;"xy")]
+t[`csvReadMdy;(.csv.read[CQ[`r8;"d\n01/02/2026\n12/31/2025\n"];([dateOrder:`mdy])])`d;2026.01.02 2025.12.31]
+t[`csvReadIso;(.csv.read CQ[`r9;"p\n2026-01-02T10:00:00.5Z\n2026-01-02 11:00\n2026-01-02D12:00:00.000000001\n"])`p;2026.01.02D10:00:00.500000000 2026.01.02D11:00:00.000000000 2026.01.02D12:00:00.000000001]
+t[`csvReadSym;(.csv.infer CQ[`r10;"s\n",("\n"/40#("AA";"BB")),"\n"])`qtype;,"S"]
+CX11:CQ[`r11;"a,b\n1,\n2,\n"]
+t[`csvReadDiscard;cols .csv.read[CX11;([discardEmpty:1b])];,`a]
+t[`csvReadEmptyCol;(.csv.read CX11)`b;"  "]
+t[`csvReadNoCols;#.csv.read[CQ[`r12;"a,b\n"];([discardEmpty:1b])];0]
+t[`csvReadEveryRow;last(.csv.read CQ[`r13;"d\n",("\n"/6000#,"2026-01-02"),"\nlater\n"])`d;`later]
+t[`csvReadBadOpt;.[.csv.read;(CX1;([frugl:1b]));{`bad}];`bad]
+t[`csvReadQuoted;(.csv.read CQ[`r14;"a,b\n\"x,1\",\"say \"\"hi\"\"\"\n\"y\",z\n"])`b;("say \"hi\"";,"z")]
+/ what came with it: q's date forms in "D"$ and "P"$, '[f;enlist] taking 1 to 8 arguments, .ns.name for any namespace, ([k:v])
+t[`castDateForms;"D"$("2026-01-02";"2026/01/03";"20260104");2026.01.02 2026.01.03 2026.01.04]
+t[`castStampIso;"P"$"2026-01-02T10:00:00.5Z";2026.01.02D10:00:00.500000000]
+t[`composeEnlist;(('[{x};enlist])[1;2];('[{x};enlist])[1]);(1 2;,1)]
+nsq.v:7
+t[`dotNamespace;.nsq.v;7]
+t[`dictLiteral;([a:1;b:2]);`a`b!1 2]
+
 / ---- values, splayed tables, the sym file ------------------------------------
 dt:([]sym:`a`b`c`a;px:1 2 3 4.0;n:10 20 30 40;s:("ab";"c";"";"def"))
 t[`dsetDget;dget dset[T,"/one";dt];dt]
@@ -326,6 +364,6 @@ t[`appendSigned;(get eh)`a;,/1000#'1+!200]
 x:(`$":",A,"/tn/") set ([]a:1000#40000);x:(`$":",A,"/tn/") upsert ([]a:5 0N)
 t[`appendNull;-3#(get`$":",A,"/tn")`a;40000 5 0N]
 rm T
-hexpect[131]
+hexpect[160]
 hreport"AMBER ON-DISK"
 $[FAILN;`exit 1;]

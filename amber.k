@@ -11,7 +11,7 @@ Q.ne:{~x=y}                                     / q's x<>y, x>=y, x<=y: the pars
 Q.ge:{~x<y}
 Q.le:{~x>y}
 Q.sig:{`err$[`s~@x;$x;`c~@x;,x;x]}
-Q.cmp:{[f;g]{[f;g;x]f g x}[f;g]}                / q's composition '[f;g] (the parser reads a ' then [ that starts an expression as this)            / q's signal '"boom" or '`boom (the parser reads a ' that starts an expression as this)
+Q.cmp:{[f;g]$[g~enlist;`vcmp(f;g);{[f;g;x]f g x}[f;g]]}   / q's composition '[f;g]; with enlist it takes 1 to 8 arguments, as q (2.9.2) (the parser reads a ' then [ that starts an expression as this)            / q's signal '"boom" or '`boom (the parser reads a ' that starts an expression as this)
 null:{^x}
 reciprocal:{1%x}
 sqrt:{%x}

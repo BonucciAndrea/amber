@@ -566,19 +566,19 @@ _Median of 5 timed runs after 2 warm-up passes. Kernel time only — process sta
 
 | Benchmark | C (-O3) | Amber | Amber qSQL | ngn/k | CBQN | J | Uiua | NumPy | Julia | DuckDB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Vector arithmetic + mask — `sum((x*2.5)+y where x>50)`, 10M | 11.10 | 14.78 | 30.23 | _not installed_ | 43.94 | _timeout_ | 913.54 | 51.28 | 12.04 | _not installed_ |
-| Reductions — `sum + max + dot`, 10M elements | 31.32 | 6.17 | 10.87 | _not installed_ | 7.66 | _timeout_ | 742.17 | 9.29 | 29.19 | _not installed_ |
-| Group-by aggregation — 100 groups over 10M rows | 8.77 | 8.20 | 8.09 | _not installed_ | 178.69 | _timeout_ | 2,068.82 | 16.14 | 10.35 | _not installed_ |
-| Inner join — 1M left rows against 1,000 sparse keys | 0.72 | 1.49 | 3.31 | _not installed_ | 2.12 | _timeout_ | _                            ─_ | 11.31 | 9.01 | _not installed_ |
+| Vector arithmetic + mask — `sum((x*2.5)+y where x>50)`, 10M | 9.31 | 12.67 | 32.40 | _not installed_ | 38.87 | _timeout_ | 1,099.90 | 34.81 | 9.77 | _not installed_ |
+| Reductions — `sum + max + dot`, 10M elements | 23.66 | 6.18 | 10.93 | _not installed_ | 5.66 | _timeout_ | 987.03 | 10.80 | 23.67 | _not installed_ |
+| Group-by aggregation — 100 groups over 10M rows | 7.67 | 8.15 | 8.22 | _not installed_ | 41.08 | _timeout_ | 2,157.97 | 13.34 | 7.41 | _not installed_ |
+| Inner join — 1M left rows against 1,000 sparse keys | 0.95 | 1.38 | 3.28 | _not installed_ | 2.62 | _timeout_ | _                            ─_ | 13.14 | 11.72 | _not installed_ |
 
 Relative to the C baseline (lower is better; 1.00× means it matched plain C):
 
 | Benchmark | C (-O3) | Amber | Amber qSQL | ngn/k | CBQN | J | Uiua | NumPy | Julia | DuckDB |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Vector arithmetic + mask — `sum((x*2.5)+y where x>50)`, 10M | 1.00× | 1.33× | 2.72× | — | 3.96× | — | 82.30× | 4.62× | 1.08× | — |
-| Reductions — `sum + max + dot`, 10M elements | 1.00× | 0.20× | 0.35× | — | 0.24× | — | 23.70× | 0.30× | 0.93× | — |
-| Group-by aggregation — 100 groups over 10M rows | 1.00× | 0.93× | 0.92× | — | 20.36× | — | 235.77× | 1.84× | 1.18× | — |
-| Inner join — 1M left rows against 1,000 sparse keys | 1.00× | 2.08× | 4.63× | — | 2.96× | — | — | 15.78× | 12.58× | — |
+| Vector arithmetic + mask — `sum((x*2.5)+y where x>50)`, 10M | 1.00× | 1.36× | 3.48× | — | 4.18× | — | 118.16× | 3.74× | 1.05× | — |
+| Reductions — `sum + max + dot`, 10M elements | 1.00× | 0.26× | 0.46× | — | 0.24× | — | 41.73× | 0.46× | 1.00× | — |
+| Group-by aggregation — 100 groups over 10M rows | 1.00× | 1.06× | 1.07× | — | 5.36× | — | 281.36× | 1.74× | 0.97× | — |
+| Inner join — 1M left rows against 1,000 sparse keys | 1.00× | 1.46× | 3.46× | — | 2.77× | — | — | 13.89× | 12.38× | — |
 
 **Timing mode per engine** — `kernel` means the engine timed its own kernel with a monotonic clock; `net` means it has no usable in-language clock and was measured as _total process time − startup baseline_:
 
@@ -588,9 +588,9 @@ Relative to the C baseline (lower is better; 1.00× means it matched plain C):
 | Amber | array primitives | kernel | — |
 | Amber qSQL | query layer | kernel | — |
 | ngn/k | array primitives | — | — |
-| CBQN | array primitives | kernel | 2.68 |
+| CBQN | array primitives | kernel | 3.53 |
 | J | array primitives | — | — |
-| Uiua | array primitives | net | 24.27 |
+| Uiua | array primitives | net | 49.81 |
 | NumPy | array primitives | kernel | — |
 | Julia | scalar loops (JIT) | kernel | — |
 | DuckDB | query layer | — | — |
